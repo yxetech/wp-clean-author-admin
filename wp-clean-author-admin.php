@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Clean Author Admin
  * Description: Keeps Administrators untouched while limiting non-admin users (such as Authors) to Posts, Media, and Profile, and hides the top WordPress admin bar on both frontend and backend.
- * Version:     1.0.0
+ * Version:     1.1.0
  * Author:      YXETech
  * Author URI:  https://yxetech.net
  * Plugin URI:  https://github.com/YXETECH/wp-clean-author-admin
@@ -80,30 +80,27 @@ add_action( 'admin_menu', function () {
 	}
 
 	// Add a clean Log Out link in the sidebar since the top admin bar is hidden.
+	// The menu item links straight to WordPress's own logout URL, which includes a
+	// logout nonce. WordPress checks that nonce on wp-login.php?action=logout, so
+	// another site cannot log the user out by sending them a link.
+	// No callback is given, so WordPress prints this address as the menu link
+	// instead of treating it as a plugin page (admin.php?page=...).
 	add_menu_page(
 		'Log Out',
 		'Log Out',
 		'read',
-		'caa-logout',
-		'__return_empty_string',
+		wp_logout_url( home_url( '/' ) ),
+		'',
 		'dashicons-exit',
 		99
 	);
 }, 9999 );
 
 /**
- * 4. Handle the sidebar Log Out link cleanly using WordPress's nonce-verified logout URL.
+ * 4. (Removed in 1.1.0.) The old Log Out redirect page (admin.php?page=caa-logout)
+ *    logged the user out without checking a nonce. The menu item now links
+ *    straight to the nonce-protected logout URL instead.
  */
-add_action( 'admin_init', function () {
-	if ( ! caa_is_restricted_user() ) {
-		return;
-	}
-
-	if ( isset( $_GET['page'] ) && 'caa-logout' === $_GET['page'] ) {
-		wp_safe_redirect( wp_logout_url( home_url( '/' ) ) );
-		exit;
-	}
-}, 1 );
 
 /**
  * 5. Redirect non-admins straight to Posts on login and block direct URL visits
@@ -141,15 +138,25 @@ add_action( 'admin_init', function () {
 		'admin-ajax.php',   // Editor autosave / block editor AJAX
 	);
 
-	// Allow our sidebar Log Out redirect page.
-	if ( 'admin.php' === $pagenow && isset( $_GET['page'] ) && 'caa-logout' === $_GET['page'] ) {
-		return;
-	}
-
 	// Block Pages / custom post types on edit.php and post-new.php (allow standard 'post' only).
 	if ( in_array( $pagenow, array( 'edit.php', 'post-new.php' ), true ) ) {
 		$post_type = isset( $_GET['post_type'] ) ? sanitize_key( $_GET['post_type'] ) : 'post';
 		if ( 'post' !== $post_type ) {
+			wp_safe_redirect( admin_url( 'edit.php' ) );
+			exit;
+		}
+	}
+
+	// On post.php, only allow editing normal Posts. Pages, media attachment
+	// edit screens, and other post types are sent back to the Posts list.
+	if ( 'post.php' === $pagenow ) {
+		$caa_post_id = 0;
+		if ( isset( $_GET['post'] ) ) {
+			$caa_post_id = absint( $_GET['post'] );
+		} elseif ( isset( $_POST['post_ID'] ) ) { // Saving an edited post.
+			$caa_post_id = absint( $_POST['post_ID'] );
+		}
+		if ( ! $caa_post_id || 'post' !== get_post_type( $caa_post_id ) ) {
 			wp_safe_redirect( admin_url( 'edit.php' ) );
 			exit;
 		}
